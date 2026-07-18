@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Sentry — Smart Attendance</title>
+
+<!-- React (no build step needed — runs straight in the browser) -->
+<script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+<style>
+  :root {
+    --bg: #0B0F14;
+    --panel: #121820;
+    --panel-raised: #171F2A;
+    --line: #232E3B;
+    --cyan: #4CE0D2;
+    --cyan-dim: #2A5F5A;
+    --amber: #E0A84C;
+    --red: #E0664C;
+    --text: #E7EDF3;
+    --text-dim: #7C8B9C;
+    --mono: 'IBM Plex Mono', monospace;
+    --display: 'Space Grotesk', sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--display);
+    background-image:
+      radial-gradient(circle at 15% 10%, rgba(76,224,210,0.06), transparent 40%),
+      radial-gradient(circle at 85% 90%, rgba(224,168,76,0.05), transparent 40%);
+    min-height: 100vh;
+  }
+  .app { max-width: 1180px; margin: 0 auto; padding: 28px 24px 60px; }
+
+  .topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding-bottom: 22px; margin-bottom: 24px; border-bottom: 1px solid var(--line);
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand-mark {
+    width: 34px; height: 34px; border: 2px solid var(--cyan); border-radius: 8px;
+    position: relative; flex-shrink: 0;
+  }
+  .brand-mark::before, .brand-mark::after {
+    content: ''; position: absolute; width: 8px; height: 8px; border: 2px solid var(--cyan);
+  }
+  .brand-mark::before { top: -2px; left: -2px; border-right: 0; border-bottom: 0; }
+  .brand-mark::after { bottom: -2px; right: -2px; border-left: 0; border-top: 0; }
+  .brand h1 { font-size: 19px; margin: 0; letter-spacing: 0.5px; font-weight: 700; }
+  .brand .sub { font-family: var(--mono); font-size: 11px; color: var(--text-dim); letter-spacing: 1.5px; text-transform: uppercase; }
+
+  .clock { font-family: var(--mono); font-size: 13px; color: var(--text-dim); text-align: right; }
+  .clock .date { color: var(--text); font-size: 14px; }
+
+  .nav { display: flex; gap: 6px; margin-bottom: 26px; }
+  .nav button {
+    background: transparent; border: 1px solid var(--line); color: var(--text-dim);
+    padding: 9px 18px; border-radius: 7px; font-family: var(--mono); font-size: 12.5px;
+    cursor: pointer; letter-spacing: 0.5px; transition: all 0.15s ease;
+  }
+  .nav button:hover { border-color: var(--cyan-dim); color: var(--text); }
+  .nav button.active { background: var(--panel-raised); border-color: var(--cyan); color: var(--cyan); }
+
+  .panel {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 22px; margin-bottom: 20px;
+  }
+  .panel h2 {
+    font-size: 13px; text-transform: uppercase; letter-spacing: 1.5px; color: var(--text-dim);
+    font-family: var(--mono); font-weight: 600; margin: 0 0 18px;
+  }
+
+  .grid-2 { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 20px; }
+  @media (max-width: 860px) { .grid-2 { grid-template-columns: 1fr; } }
+
+  .cam-wrap {
+    position: relative; background: #000; border-radius: 10px; overflow: hidden;
+    aspect-ratio: 4/3; border: 1px solid var(--line);
+  }
+  .cam-wrap video, .cam-wrap canvas { width: 100%; height: 100%; object-fit: cover; position: absolute; top: 0; left: 0; }
+  .scan-frame {
+    position: absolute; inset: 12%; pointer-events: none;
+    border: none;
+  }
+  .scan-corner { position: absolute; width: 26px; height: 26px; border-color: var(--cyan); opacity: 0.85; }
+  .scan-corner.tl { top: 0; left: 0; border-top: 2px solid; border-left: 2px solid; }
+  .scan-corner.tr { top: 0; right: 0; border-top: 2px solid; border-right: 2px solid; }
+  .scan-corner.bl { bottom: 0; left: 0; border-bottom: 2px solid; border-left: 2px solid; }
+  .scan-corner.br { bottom: 0; right: 0; border-bottom: 2px solid; border-right: 2px solid; }
+
+  .status-chip {
+    position: absolute; top: 10px; left: 10px; font-family: var(--mono); font-size: 11px;
+    padding: 5px 10px; border-radius: 5px; background: rgba(0,0,0,0.6); backdrop-filter: blur(4px);
+    letter-spacing: 0.5px; border: 1px solid var(--line);
+  }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; }
+  .dot.idle { background: var(--text-dim); }
+  .dot.scanning { background: var(--amber); animation: pulse 1s infinite; }
+  .dot.match { background: var(--cyan); }
+  .dot.error { background: var(--red); }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+  .btn {
+    font-family: var(--mono); font-size: 12.5px; letter-spacing: 0.5px; border-radius: 7px;
+    padding: 10px 20px; border: 1px solid var(--cyan-dim); background: rgba(76,224,210,0.08);
+    color: var(--cyan); cursor: pointer; transition: all 0.15s ease;
+  }
+  .btn:hover { background: rgba(76,224,210,0.16); }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn.secondary { border-color: var(--line); background: transparent; color: var(--text-dim); }
+  .btn.secondary:hover { color: var(--text); border-color: var(--text-dim); }
+
+  .feed-log {
+    font-family: var(--mono); font-size: 12.5px; display: flex; flex-direction: column; gap: 8px;
+    max-height: 340px; overflow-y: auto; padding-right: 4px;
+  }
+  .feed-item {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 9px 12px; border-radius: 7px; background: var(--panel-raised); border: 1px solid var(--line);
+  }
+  .feed-item .who { color: var(--text); font-weight: 500; }
+  .feed-item .roll { color: var(--text-dim); font-size: 11px; margin-left: 6px; }
+  .feed-item .time { color: var(--cyan); }
+  .feed-item.warn .time { color: var(--amber); }
+  .feed-item.err .time { color: var(--red); }
+  .empty-log { color: var(--text-dim); font-family: var(--mono); font-size: 12.5px; padding: 20px 0; text-align: center; }
+
+  .form-row { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+  .form-row label { font-family: var(--mono); font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--text-dim); }
+  .form-row input {
+    background: var(--panel-raised); border: 1px solid var(--line); border-radius: 6px;
+    padding: 10px 12px; color: var(--text); font-family: var(--display); font-size: 14px;
+  }
+  .form-row input:focus { outline: none; border-color: var(--cyan); }
+
+  table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 12.5px; }
+  th { text-align: left; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px; font-size: 10.5px;
+       padding: 8px 10px; border-bottom: 1px solid var(--line); font-weight: 600; }
+  td { padding: 10px 10px; border-bottom: 1px solid var(--line); }
+  tr:last-child td { border-bottom: none; }
+  .badge { padding: 3px 8px; border-radius: 5px; font-size: 10.5px; }
+  .badge.live { background: rgba(76,224,210,0.12); color: var(--cyan); }
+  .badge.nolive { background: rgba(224,102,76,0.12); color: var(--red); }
+
+  .stat-row { display: flex; gap: 14px; margin-bottom: 20px; }
+  .stat { flex: 1; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+  .stat .num { font-family: var(--mono); font-size: 26px; color: var(--cyan); font-weight: 600; }
+  .stat .lbl { font-family: var(--mono); font-size: 10.5px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px; margin-top: 4px; }
+
+  .toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; }
+  .toolbar input[type=date] {
+    background: var(--panel-raised); border: 1px solid var(--line); border-radius: 6px;
+    padding: 8px 10px; color: var(--text); font-family: var(--mono); font-size: 12.5px;
+  }
+
+  ::-webkit-scrollbar { width: 6px; }
+  ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useRef, useCallback } = React;
+
+const API_BASE = "http://localhost:8000/api";
+
+function useClock() {
+  const [now, setNow] = useState(new Date());
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return now;
+}
+
+function TopBar() {
+  const now = useClock();
+  return (
+    <div className="topbar">
+      <div className="brand">
+        <div className="brand-mark"></div>
+        <div>
+          <h1>SENTRY</h1>
+          <div className="sub">Smart Attendance Monitoring</div>
+        </div>
+      </div>
+      <div className="clock">
+        <div className="date">{now.toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</div>
+        <div>{now.toLocaleTimeString()}</div>
+      </div>
+    </div>
+  );
+}
+
+function ScanOverlay({ status }) {
+  const color = status === 'match' ? 'var(--cyan)' : status === 'error' ? 'var(--red)' : status === 'scanning' ? 'var(--amber)' : 'var(--text-dim)';
+  return (
+    <div className="scan-frame">
+      <div className="scan-corner tl" style={{borderColor: color}}></div>
+      <div className="scan-corner tr" style={{borderColor: color}}></div>
+      <div className="scan-corner bl" style={{borderColor: color}}></div>
+      <div className="scan-corner br" style={{borderColor: color}}></div>
+    </div>
+  );
+}
+
+function useWebcam(videoRef) {
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    let stream;
+    navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } })
+      .then(s => {
+        stream = s;
+        if (videoRef.current) {
+          videoRef.current.srcObject = s;
+          setReady(true);
+        }
+      })
+      .catch(e => setError(e.message));
+    return () => { if (stream) stream.getTracks().forEach(t => t.stop()); };
+  }, []);
+  return { ready, error };
+}
+
+function captureFrame(video) {
+  const canvas = document.createElement('canvas');
+  canvas.width = video.videoWidth || 640;
+  canvas.height = video.videoHeight || 480;
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.8);
+}
+
+function LiveAttendance() {
+  const videoRef = useRef(null);
+  const { ready, error } = useWebcam(videoRef);
+  const [scanning, setScanning] = useState(false);
+  const [status, setStatus] = useState('idle');
+  const [statusText, setStatusText] = useState('Camera idle');
+  const [log, setLog] = useState([]);
+  const sessionRef = useRef(null);
+  const intervalRef = useRef(null);
+
+  const startScan = async () => {
+    try {
+      const res = await fetch(`${API_BASE}/attendance/session/start`, { method: 'POST' });
+      const data = await res.json();
+      sessionRef.current = data.session_id;
+    } catch (e) {
+      sessionRef.current = 'local-' + Date.now();
+    }
+    setScanning(true);
+    setStatus('scanning');
+    setStatusText('Scanning for face...');
+
+    intervalRef.current = setInterval(async () => {
+      if (!videoRef.current) return;
+      const frame = captureFrame(videoRef.current);
+      try {
+        const res = await fetch(`${API_BASE}/attendance/scan`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ session_id: sessionRef.current, image_base64: frame, check_liveness: true })
+        });
+        const data = await res.json();
+        handleResult(data);
+      } catch (e) {
+        setStatus('error');
+        setStatusText('Cannot reach backend API (start it on :8000)');
+      }
+    }, 700);
+  };
+
+  const stopScan = () => {
+    clearInterval(intervalRef.current);
+    setScanning(false);
+    setStatus('idle');
+    setStatusText('Camera idle');
+  };
+
+  const handleResult = (data) => {
+    if (data.status === 'no_face') {
+      setStatus('scanning'); setStatusText('Scanning for face...');
+    } else if (data.status === 'unrecognized') {
+      setStatus('error'); setStatusText('Face not recognized');
+    } else if (data.status === 'awaiting_liveness') {
+      setStatus('scanning'); setStatusText(`${data.name} — please blink to confirm liveness`);
+    } else if (data.status === 'already_marked') {
+      setStatus('match'); setStatusText(`${data.name} already marked present today`);
+    } else if (data.status === 'marked') {
+      setStatus('match'); setStatusText(`✓ ${data.name} marked present`);
+      setLog(prev => [{ name: data.name, roll: data.roll_no, time: new Date().toLocaleTimeString(), warn: false }, ...prev].slice(0, 20));
+    }
+  };
+
+  useEffect(() => () => clearInterval(intervalRef.current), []);
+
+  return (
+    <div className="grid-2">
+      <div className="panel">
+        <h2>Live Camera Feed</h2>
+        <div className="cam-wrap">
+          <video ref={videoRef} autoPlay playsInline muted></video>
+          <ScanOverlay status={status} />
+          <div className="status-chip">
+            <span className={`dot ${status}`}></span>{statusText}
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 10, marginTop: 16 }}>
+          {!scanning ? (
+            <button className="btn" onClick={startScan} disabled={!ready}>▶ Start Attendance Scan</button>
+          ) : (
+            <button className="btn secondary" onClick={stopScan}>■ Stop Scan</button>
+          )}
+        </div>
+        {error && <div style={{ color: 'var(--red)', fontFamily: 'var(--mono)', fontSize: 12, marginTop: 10 }}>Camera error: {error}</div>}
+      </div>
+
+      <div className="panel">
+        <h2>Session Log</h2>
+        <div className="feed-log">
+          {log.length === 0 && <div className="empty-log">No attendance marked yet this session</div>}
+          {log.map((item, i) => (
+            <div className="feed-item" key={i}>
+              <span><span className="who">{item.name}</span><span className="roll">#{item.roll}</span></span>
+              <span className="time">{item.time}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Enroll() {
+  const videoRef = useRef(null);
+  const { ready, error } = useWebcam(videoRef);
+  const [name, setName] = useState('');
+  const [roll, setRoll] = useState('');
+  const [msg, setMsg] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    if (!name || !roll) { setMsg({ type: 'err', text: 'Enter name and roll number first.' }); return; }
+    setBusy(true);
+    setMsg(null);
+    const frame = captureFrame(videoRef.current);
+    try {
+      const res = await fetch(`${API_BASE}/students/enroll`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ roll_no: roll, name, image_base64: frame })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setMsg({ type: 'ok', text: data.message });
+        setName(''); setRoll('');
+      } else {
+        setMsg({ type: 'err', text: data.detail || 'Enrollment failed.' });
+      }
+    } catch (e) {
+      setMsg({ type: 'err', text: 'Cannot reach backend API (start it on :8000)' });
+    }
+    setBusy(false);
+  };
+
+  return (
+    <div className="grid-2">
+      <div className="panel">
+        <h2>Capture Face</h2>
+        <div className="cam-wrap">
+          <video ref={videoRef} autoPlay playsInline muted></video>
+          <ScanOverlay status="idle" />
+        </div>
+        {error && <div style={{ color: 'var(--red)', fontFamily: 'var(--mono)', fontSize: 12, marginTop: 10 }}>Camera error: {error}</div>}
+      </div>
+      <div className="panel">
+        <h2>Student Details</h2>
+        <div className="form-row">
+          <label>Full Name</label>
+          <input value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Kushagra Tripathi" />
+        </div>
+        <div className="form-row">
+          <label>Roll Number</label>
+          <input value={roll} onChange={e => setRoll(e.target.value)} placeholder="e.g. 21103045" />
+        </div>
+        <button className="btn" onClick={submit} disabled={busy || !ready} style={{ width: '100%' }}>
+          {busy ? 'Enrolling...' : '+ Enroll Student'}
+        </button>
+        {msg && (
+          <div style={{ marginTop: 14, fontFamily: 'var(--mono)', fontSize: 12.5, color: msg.type === 'ok' ? 'var(--cyan)' : 'var(--red)' }}>
+            {msg.text}
+          </div>
+        )}
+        <div style={{ marginTop: 20, fontFamily: 'var(--mono)', fontSize: 11.5, color: 'var(--text-dim)', lineHeight: 1.6 }}>
+          Face the camera directly, ensure even lighting, and make sure only one person is in frame before enrolling.
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Records() {
+  const [records, setRecords] = useState([]);
+  const [dateFilter, setDateFilter] = useState('');
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const url = dateFilter ? `${API_BASE}/attendance?event_date=${dateFilter}` : `${API_BASE}/attendance`;
+      const res = await fetch(url);
+      const data = await res.json();
+      setRecords(data);
+    } catch (e) { setRecords([]); }
+    setLoading(false);
+  }, [dateFilter]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const exportCsv = () => {
+    const url = dateFilter ? `${API_BASE}/attendance/export?event_date=${dateFilter}` : `${API_BASE}/attendance/export`;
+    window.open(url, '_blank');
+  };
+
+  const todayCount = records.filter(r => r.event_date === new Date().toISOString().slice(0,10)).length;
+
+  return (
+    <div>
+      <div className="stat-row">
+        <div className="stat"><div className="num">{records.length}</div><div className="lbl">Total Records</div></div>
+        <div className="stat"><div className="num">{todayCount}</div><div className="lbl">Marked Today</div></div>
+        <div className="stat"><div className="num">{records.filter(r => r.liveness_passed).length}</div><div className="lbl">Liveness Verified</div></div>
+      </div>
+      <div className="panel">
+        <h2>Attendance Records</h2>
+        <div className="toolbar">
+          <input type="date" value={dateFilter} onChange={e => setDateFilter(e.target.value)} />
+          <button className="btn secondary" onClick={() => setDateFilter('')}>Clear filter</button>
+          <button className="btn" onClick={exportCsv}>⤓ Export CSV</button>
+        </div>
+        <table>
+          <thead>
+            <tr><th>Roll No</th><th>Name</th><th>Date</th><th>Time</th><th>Confidence</th><th>Liveness</th></tr>
+          </thead>
+          <tbody>
+            {records.map(r => (
+              <tr key={r.id}>
+                <td>{r.roll_no}</td>
+                <td>{r.name}</td>
+                <td>{r.event_date}</td>
+                <td>{r.event_time}</td>
+                <td>{(r.confidence * 100).toFixed(1)}%</td>
+                <td><span className={`badge ${r.liveness_passed ? 'live' : 'nolive'}`}>{r.liveness_passed ? 'Verified' : 'Skipped'}</span></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {!loading && records.length === 0 && <div className="empty-log">No attendance records found.</div>}
+      </div>
+    </div>
+  );
+}
+
+function App() {
+  const [tab, setTab] = useState('live');
+  return (
+    <div className="app">
+      <TopBar />
+      <div className="nav">
+        <button className={tab === 'live' ? 'active' : ''} onClick={() => setTab('live')}>● LIVE SCAN</button>
+        <button className={tab === 'enroll' ? 'active' : ''} onClick={() => setTab('enroll')}>+ ENROLL</button>
+        <button className={tab === 'records' ? 'active' : ''} onClick={() => setTab('records')}>▤ RECORDS</button>
+      </div>
+      {tab === 'live' && <LiveAttendance />}
+      {tab === 'enroll' && <Enroll />}
+      {tab === 'records' && <Records />}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+</body>
+</html>
