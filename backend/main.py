@@ -153,9 +153,13 @@ def scan_frame(payload: ScanRequest):
 
     if payload.check_liveness:
         try:
-            gray = cv2.cvtColor(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), cv2.COLOR_BGR2GRAY)
-            ear = fe.get_average_ear(gray)
+            gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+            # Reuse the face box face_recognition already found above instead
+            # of running a second full-frame detector — keeps this fast
+            # enough to actually catch a blink between polls.
+            ear = fe.get_average_ear_from_box(gray, locations[0])
             tracker.update(ear)
+            result["ear_debug"] = round(ear, 3) if ear is not None else None
         except FileNotFoundError as e:
             # Landmark model not downloaded — degrade gracefully, skip liveness.
             result["liveness_warning"] = str(e)

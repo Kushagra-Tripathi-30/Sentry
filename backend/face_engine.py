@@ -41,9 +41,7 @@ LANDMARK_MODEL_PATH = os.path.join(MODEL_DIR, "shape_predictor_68_face_landmarks
 RECOGNITION_THRESHOLD = 0.55
 
 # EAR threshold below which an eye is considered "closed"
-EAR_THRESHOLD = 0.21
-# Consecutive frames the EAR must stay low, then recover, to count as a blink
-EAR_CONSEC_FRAMES = 2
+EAR_THRESHOLD = 0.23
 
 _landmark_predictor = None
 _detector = None
@@ -82,19 +80,40 @@ def eye_aspect_ratio(eye_points: np.ndarray) -> float:
     return (a + b) / (2.0 * c)
 
 
-def get_average_ear(frame_bgr_as_rgb: np.ndarray) -> float | None:
+def get_average_ear(frame_gray: np.ndarray) -> float | None:
     """
-    Runs the landmark predictor on a single frame and returns the average
-    EAR across both eyes, or None if no face / landmarks were found.
-    Call this across several consecutive frames and look for a dip-then-
-    recover pattern to confirm a blink (see LivenessTracker below).
+    Runs a fresh face detection + the landmark predictor on a single frame
+    and returns the average EAR across both eyes, or None if no face /
+    landmarks were found. Prefer get_average_ear_from_box() when a face
+    box is already known (e.g. from face_recognition) -- running a second
+    full-frame detector here is the slow path and lowers the effective
+    frame rate, which matters a lot for catching a blink (see below).
     """
     predictor, detector = _get_landmark_predictor()
-    gray = frame_bgr_as_rgb
-    faces = detector(gray, 0)
+    faces = detector(frame_gray, 0)
     if len(faces) == 0:
         return None
-    shape = predictor(gray, faces[0])
+    shape = predictor(frame_gray, faces[0])
+    coords = np.array([(shape.part(i).x, shape.part(i).y) for i in range(68)])
+    left_ear = eye_aspect_ratio(coords[LEFT_EYE_IDX])
+    right_ear = eye_aspect_ratio(coords[RIGHT_EYE_IDX])
+    return (left_ear + right_ear) / 2.0
+
+
+def get_average_ear_from_box(frame_gray: np.ndarray, face_location) -> float | None:
+    """
+    Same as get_average_ear(), but reuses a face box already found by
+    face_recognition.face_locations() (top, right, bottom, left) instead
+    of running dlib's frontal-face detector a second time. This roughly
+    halves the per-frame compute cost of a liveness check, which lets the
+    frontend poll fast enough to actually catch a blink -- a real blink
+    only lasts ~150-400ms, so slow per-frame processing means most blinks
+    fall between samples entirely.
+    """
+    predictor, _ = _get_landmark_predictor()
+    top, right, bottom, left = face_location
+    rect = dlib.rectangle(left=left, top=top, right=right, bottom=bottom)
+    shape = predictor(frame_gray, rect)
     coords = np.array([(shape.part(i).x, shape.part(i).y) for i in range(68)])
     left_ear = eye_aspect_ratio(coords[LEFT_EYE_IDX])
     right_ear = eye_aspect_ratio(coords[RIGHT_EYE_IDX])
@@ -103,26 +122,32 @@ def get_average_ear(frame_bgr_as_rgb: np.ndarray) -> float | None:
 
 class LivenessTracker:
     """
-    Keeps a short rolling history of EAR values per enrollment/attendance
-    session to detect a blink pattern over several frames sent from the
-    frontend (the frontend posts a short burst of frames, ~1 every 200ms).
+    Keeps EAR history for one scan session and flags a blink as soon as it
+    sees at least one "eye closed" reading (EAR < threshold) followed later
+    by an "eye open" reading (EAR >= threshold).
+
+    Note: we deliberately do NOT require two consecutive closed-eye frames.
+    A real blink lasts roughly 150-400ms, while frames arrive from the
+    frontend every few hundred ms; requiring back-to-back closed readings
+    means most real blinks fall between samples and never register. A
+    single closed sample is already good evidence of a blink -- a static
+    photo held up to the camera will never produce ANY reading below
+    threshold, so this still rejects photo-based spoofing.
     """
 
     def __init__(self):
         self.ear_history: list[float] = []
         self.blink_detected = False
-        self._below_threshold_run = 0
+        self._saw_closed_eye = False
 
     def update(self, ear: float | None):
         if ear is None:
             return
         self.ear_history.append(ear)
         if ear < EAR_THRESHOLD:
-            self._below_threshold_run += 1
-        else:
-            if self._below_threshold_run >= EAR_CONSEC_FRAMES:
-                self.blink_detected = True
-            self._below_threshold_run = 0
+            self._saw_closed_eye = True
+        elif self._saw_closed_eye:
+            self.blink_detected = True
 
     @property
     def is_live(self) -> bool:
